@@ -336,6 +336,42 @@ def _data_image(src: str):
     return (data, m.group(1)) if data else None
 
 
+PASTED_IMAGE_RE = re.compile(r'src="(data:image/[\w.+-]+;base64,[^"]*)"')
+WEB_IMAGE_TYPES = ("image/png", "image/jpeg", "image/jpg", "image/gif", "image/webp", "image/svg+xml")
+# 画像の中身を PNG にする関数（中身 → PNG の中身、読めなければ None）。この層は aqt に依存しないので、Qt で読み書きする
+# 関数を reviewer.py が入れる。None の間は、web の形でない画像はそのまま残る
+as_png = None
+
+
+def store_pasted_images(col: Collection, docid: str, html: str) -> str:
+    """html に書き込まれた画像（貼り付けかドロップで入ったスクリーンショットや画像のファイル。data: のアドレス）を、文書の
+    ファイルとして media に書き出し、その名前に置き換えて返す。保存（_with_para）と Create のカード（create_quiz）が使う。
+
+    名前は取り込みの画像と同じく _ir2_<docid>_ で始め、続けて画像の SHA-256 の先頭 16 桁（Pilcrow の IRStore.storingImages
+    と同じ名付け）。同じ画像は何度保存しても 1 ファイルになる。文書の削除、デッキの写し、Check Media はこれを
+    文書のファイルとして扱う。PNG、JPEG、GIF、WebP、SVG はそのまま、ほかの形（TIFF など）は PNG にする（as_png）。
+    読めない画像はそのまま残る。
+    """
+    if "data:image/" not in html:
+        return html
+    for address in set(PASTED_IMAGE_RE.findall(html)):
+        image = _data_image(address)
+        if image is None:
+            continue
+        data, mime = image
+        if mime.lower() not in WEB_IMAGE_TYPES:
+            data, mime = (as_png(data) if as_png else None), "image/png"
+            if data is None:
+                continue
+        name = f"_ir2_{docid}_{hashlib.sha256(data).hexdigest()[:16]}.{_ext_for(mime.lower())}"
+        path = os.path.join(col.media.dir(), name)
+        if not os.path.exists(path):
+            with open(path, "wb") as f:
+                f.write(data)
+        html = html.replace(address, name)
+    return html
+
+
 def store_images(col: Collection, docid: str, images: list, fetched: dict, size_of) -> dict:
     """文書の画像を media のファイルに書き出す。戻り値は import.js の irPlaceImages に渡す placed（画像の元の src →
     {"src": ファイル名, "width", "height"}）。
@@ -568,6 +604,9 @@ def _doc_js() -> str:
         js = js.replace(f"__{name}__", json.dumps(val))
     if "{{" in js:
         raise ValueError("card.js must not contain a double opening brace (Anki would read it as a field)")
+    # Anki はカードの HTML の画像の src を URL の形に書き換えるので、img のタグに見える文字列は JS を壊す
+    if re.search(r"<img\b[^>]*\bsrc\s*=", js, re.IGNORECASE):
+        raise ValueError("card.js must not contain an img tag with a src (Anki would rewrite its address)")
     return js
 
 
@@ -675,9 +714,9 @@ def _with_para(col: Collection, docid: str, anchor: str, inner_html: str) -> tup
     Extract（extract_paragraph）が使う。戻り値は (文書の soup, 段落の要素, 利用者への知らせのリスト)。
 
     後始末: 編集で増えた同じ id の cloze を 1 個に戻す（tidy_clozes）。Enter と Backspace などでブラウザが書き込んだ色を
-    外す（clean_styles）。
+    外す（clean_styles）。貼り付けた画像をファイルにする（store_pasted_images）。
     """
-    html, msgs = tidy_clozes(inner_html)
+    html, msgs = tidy_clozes(store_pasted_images(col, docid, inner_html))
     soup = doc_soup(col, docid)
     el = _find_para(soup, anchor)
     _put_para(el, clean_styles(html))
@@ -1070,6 +1109,7 @@ def create_quiz(col: Collection, docid: str, anchor: str, kind: str, fields: dic
 
     fields は {フィールド名: 学習画面で書いた HTML}（quiz_fields）。Text は段落の写し。文書は変えない。
     """
+    fields = {name: store_pasted_images(col, docid, html) for name, html in fields.items()}  # 段落と同じ
     return _add_note(col, QUIZ[kind].model, docid, anchor, para_source(col, docid, anchor), deck_id,
                      fields=quiz_fields(kind, fields))
 

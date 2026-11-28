@@ -14,7 +14,7 @@ from urllib.request import Request, urlopen
 from aqt import mw
 from aqt.operations import QueryOp
 from aqt.qt import (
-    QBuffer, QByteArray, QDialog, QDialogButtonBox, QEvent, QFileDialog, QFormLayout, QHBoxLayout, QImageIOHandler,
+    QBuffer, QByteArray, QDialog, QDialogButtonBox, QEvent, QFileDialog, QFormLayout, QHBoxLayout, QImage, QImageIOHandler,
     QImageReader, QIODevice, QLabel, QLineEdit, QMenu, QObject, QPushButton, QSizePolicy, QTimer, QUrl, QWebEnginePage,
     QWebEngineScript, QWebEngineSettings, QWebEngineView, QWidget, Qt,
 )
@@ -734,6 +734,17 @@ def image_info(data: bytes) -> tuple:
     if reader.transformation() & QImageIOHandler.Transformation.TransformationRotate90:
         w, h = h, w
     return fmt, (w, h)
+
+
+def as_png(data: bytes):
+    """Qt が読める画像の中身を PNG にしたもの。読めなければ None。貼り付けた TIFF などを保存するとき（core.as_png）に使う。"""
+    image = QImage.fromData(QByteArray(data))
+    if image.isNull():
+        return None
+    out = QByteArray()
+    buf = QBuffer(out)
+    buf.open(QIODevice.OpenModeFlag.WriteOnly)
+    return bytes(out) if image.save(buf, "PNG") else None
 
 
 def doc_label(col, docid: str) -> str:

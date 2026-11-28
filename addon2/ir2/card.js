@@ -266,32 +266,113 @@
       target.addEventListener('keydown', function (ev) {
         if (target.isContentEditable && ev.keyCode === 8) ev.stopPropagation();
       });
-      target.addEventListener('paste', onPaste);
+      listenTransfer(target);
     }
     // Source Text はカードをまたいで続く（Python が覚えている）。入っていればこのカードでも切り替える
     pushState(target, function (r) { if (r && r.source) setSource(target, true, true); });
   }
 
-  // 貼り付け（段落と、問いと答えの欄）。Chromium はコピー元の計算済みの見た目（色、フォントなど）を style 属性として
-  // クリップボードの HTML に書き込み、貼り付け先と違う分を残す。薄くしてある段落から
-  // コピーすると薄い色が残り、その部分は表示中の段落でも薄いままになる。
-  // 貼り付けの HTML から style と、この文書の印（data-ir, data-cloze）を外してから入れる。
+  // 貼り付けと、ページの外からのドロップ（段落と、問いと答えの欄）。入れるのは、読む段落が持てるものだけ。
+  // 差し出された形のうちいちばん豊かなものから取る（Human Interface Guidelines, Drag and drop: "pick the richest
+  // version of dropped content your app can accept", "Extract only the relevant portion"）。書式つきでコピーした
+  // 文字は、語と書式、リンク、画像を残す。画像だけ（スクリーンショット、画像のファイル）はそのまま入れ、保存のときに
+  // media のファイルにする（core.store_pasted_images）。それ以外は何も入れず、知らせも出さない（TextEdit の標準テキストに
+  // 画像を貼っても何も入らないのと同じ）。全部ここで決め、ブラウザのエンジンに任せない（Pilcrow の WebKit は
+  // スクリーンショットを TIFF で、Chromium は PNG で貼り、違うため。Pilcrow の IRPageScript も同じ）。
+  // Source Text の間は段落が文字なので、貼り付けもドロップもブラウザが文字として扱う。
   // insertHTML は Anki の外の編集と同じく取り消し（Cmd+Z）の対象になる。
-  function onPaste(ev) {
-    if (!ev.target.isContentEditable || !ev.clipboardData || sourceMode) return;  // Source Text は文字のまま
-    var html = ev.clipboardData.getData('text/html');
-    if (!html) return;  // 平文だけのときはブラウザに任せる
-    ev.preventDefault();
-    document.execCommand('insertHTML', false, cleanPasted(html));
+  // 欄の中から始めたドラッグ（段落の中で語を動かす）は、ふつうの文字と同じくブラウザに任せる。それ以外（薄くした文書から
+  // のものも）は貼り付けと同じに入れる。外からのドラッグは、持てるものが無ければ入れられないこと（"not allowed"）を、
+  // 離す前に見せる。
+  function listenTransfer(el) {
+    var inField = false;
+    el.addEventListener('paste', function (ev) {
+      if (!transferField(ev.target) || !ev.clipboardData) return;
+      ev.preventDefault();
+      var sel = getSelection();
+      if (sel.rangeCount) insertTransfer(ev.clipboardData, sel.getRangeAt(0));
+    });
+    el.addEventListener('dragstart', function (ev) { inField = !!transferField(ev.target); });
+    el.addEventListener('dragend', function () { inField = false; });
+    el.addEventListener('dragover', function (ev) {
+      if (inField || !transferField(ev.target) || canHold(ev.dataTransfer)) return;
+      ev.preventDefault();
+      ev.dataTransfer.dropEffect = 'none';
+    });
+    el.addEventListener('drop', function (ev) {
+      var field = transferField(ev.target);
+      if (inField || !field) return;
+      ev.preventDefault();
+      var range = document.caretRangeFromPoint(ev.clientX, ev.clientY);
+      if (range && field.contains(range.startContainer)) insertTransfer(ev.dataTransfer, range);
+    });
+  }
+  function transferField(node) {
+    var el = node && (node.nodeType === 1 ? node : node.parentElement);
+    return el && el.isContentEditable && !sourceMode ? el : null;
+  }
+  function canHold(data) {
+    var types = Array.prototype.slice.call(data.types);
+    return types.indexOf('text/html') >= 0 || types.indexOf('text/plain') >= 0 ||
+      Array.prototype.some.call(data.items, function (it) {
+        return it.kind === 'file' && (!it.type || it.type.indexOf('image/') === 0);
+      });
+  }
+  // data のうち段落が持てるものを range に入れる。文字に語が無ければ画像だけ（Safari でコピーした画像には、その web の
+  // アドレスの <img> も付く）、無ければ HTML、それも無ければ平文。
+  function insertTransfer(data, range) {
+    var html = data.getData('text/html'), kept = html ? cleanPasted(html) : '';
+    var tpl = document.createElement('template');
+    tpl.innerHTML = kept;
+    var images = Array.prototype.filter.call(data.files, function (f) { return f.type.indexOf('image/') === 0; });
+    function insert(command, value) {
+      var sel = getSelection();
+      sel.removeAllRanges();
+      sel.addRange(range);
+      document.execCommand(command, false, value);
+    }
+    if (images.length && !/\S/.test(tpl.content.textContent)) {
+      Promise.all(images.map(imageTag)).then(function (tags) { insert('insertHTML', tags.join('')); });
+    } else if (hasContent(tpl.content)) {
+      insert('insertHTML', kept);
+    } else if (data.getData('text/plain')) {
+      insert('insertText', data.getData('text/plain'));
+    }
+  }
+  // 画像のタグは要素から作る。JS に img のタグを書くと、Anki がカードの HTML の画像として src を URL の形に
+  // 書き換え、JS が壊れる
+  function imageTag(file) {
+    return new Promise(function (resolve) {
+      var reader = new FileReader();
+      reader.onload = function () {
+        var img = document.createElement('img');
+        img.setAttribute('src', reader.result);
+        resolve(img.outerHTML);
+      };
+      reader.onerror = function () { resolve(''); };
+      reader.readAsDataURL(file);
+    });
   }
 
+  // 段落が持てないもの: スクリプトを動かしうるものと、読むのではなく再生、描画、入力をするもの（動画、音声、canvas、フォームの部品）
+  var NOT_HELD = __UNSAFE_TAGS__.concat('title', 'template', 'dialog', 'video', 'audio', 'source', 'track',
+    'canvas', 'input', 'textarea', 'select', 'button', 'datalist', 'output', 'progress', 'meter');
   var PASTE_DROP_ATTRS = ['style', 'class', 'id', 'data-ir',
-                          'data-cloze', 'contenteditable'];
+                          'data-cloze', 'contenteditable', 'srcset', 'sizes'];
+  // 段落が残す形の、貼り付けた HTML。Chromium はコピー元の計算済みの見た目（色、フォントなど）を style 属性として
+  // クリップボードの HTML に書き込む。薄くしてある段落からコピーすると薄い色が残るので、style と、この文書の印
+  // （data-ir, data-cloze）を外す。段落が持てないものと、ファイルでも web でもないアドレスの画像（ブラウザの blob:、
+  // メールの cid:）も外す。
   function cleanPasted(html) {
     var tpl = document.createElement('template');
     tpl.innerHTML = html;
-    var junk = tpl.content.querySelectorAll(__UNSAFE_TAGS__.concat('title').join(', '));
+    var junk = tpl.content.querySelectorAll(NOT_HELD.join(', '));
     for (var i = 0; i < junk.length; i++) junk[i].parentNode.removeChild(junk[i]);
+    var imgs = tpl.content.querySelectorAll('img');
+    for (var m = 0; m < imgs.length; m++)
+      if (!/^(https?:|data:image\/)/i.test(imgs[m].getAttribute('src') || '')) imgs[m].parentNode.removeChild(imgs[m]);
+    var wraps = tpl.content.querySelectorAll('picture, form, fieldset, label');
+    for (var w = wraps.length - 1; w >= 0; w--) unwrap(wraps[w]);
     var els = tpl.content.querySelectorAll('*');
     for (var j = 0; j < els.length; j++) {
       PASTE_DROP_ATTRS.forEach(function (a) { els[j].removeAttribute(a); });
@@ -1062,7 +1143,7 @@
       Array.prototype.forEach.call(els, function (el) { fields[el.getAttribute('data-field')] = el.innerHTML; });
       send('draft', JSON.stringify({kind: kind, fields: fields}));
     });
-    quiz.box.addEventListener('paste', onPaste);   // 段落と同じ
+    listenTransfer(quiz.box);   // 段落と同じ
     els[0].focus();
     pushState(target);
   }
