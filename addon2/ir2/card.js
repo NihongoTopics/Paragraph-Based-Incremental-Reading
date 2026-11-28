@@ -340,14 +340,21 @@
     }
   }
   // 画像のタグは要素から作る。JS に img のタグを書くと、Anki がカードの HTML の画像として src を URL の形に
-  // 書き換え、JS が壊れる
+  // 書き換え、JS が壊れる。Chromium が描けない形（TIFF など。web のページが使う形でないもの）は、入れる前に
+  // Python が PNG にする（reviewer.py の _on_png）。でないと保存してカードを出し直すまで壊れた画像に見える
+  var WEB_IMAGE_TYPES = __WEB_IMAGE_TYPES__;
   function imageTag(file) {
     return new Promise(function (resolve) {
       var reader = new FileReader();
-      reader.onload = function () {
+      function put(src) {
+        if (!src) return resolve('');
         var img = document.createElement('img');
-        img.setAttribute('src', reader.result);
+        img.setAttribute('src', src);
         resolve(img.outerHTML);
+      }
+      reader.onload = function () {
+        if (WEB_IMAGE_TYPES.indexOf(file.type) >= 0) put(reader.result);
+        else send('png', reader.result, put);
       };
       reader.onerror = function () { resolve(''); };
       reader.readAsDataURL(file);

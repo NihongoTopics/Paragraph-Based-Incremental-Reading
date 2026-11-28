@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """学習画面との接続: カードの JS（card.js）からの pycmd の受け口、評価の前後の処理、メニューバーの PBIR メニュー。"""
 
+import base64
 import html as html_lib
 import json
 from urllib.parse import unquote
@@ -168,8 +169,16 @@ def _on_merge(docid: str, anchor: str, payload: str):
     return "ok"
 
 
+def _on_png(_docid: str, _anchor: str, data_url: str) -> str:
+    """貼り付けかドロップで入る、Chromium が描けない形の画像（TIFF など）を、入れる前に PNG の data: のアドレスにする
+    （card.js の imageTag）。読めなければ空文字で、何も入らない。保存のときには media のファイルになる（core.store_pasted_images）。"""
+    image = core.data_image(data_url)
+    png = importer.as_png(image[0]) if image else None
+    return "data:image/png;base64," + base64.b64encode(png).decode() if png else ""
+
+
 _HANDLERS = {"save": _on_save, "source": _on_source, "font": _on_font, "note": _on_note, "state": _on_state,
-             "nav": _on_nav,
+             "nav": _on_nav, "png": _on_png,
              "cloze": _on_cloze, "draft": _on_draft, "extract": _on_extract, "merge": _on_merge}
 
 

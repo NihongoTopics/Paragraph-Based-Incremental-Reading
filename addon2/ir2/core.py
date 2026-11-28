@@ -324,7 +324,7 @@ def _ext_for(mime: str) -> str:
     return re.sub(r"[^a-z0-9]", "", sub.lower()) or "bin"
 
 
-def _data_image(src: str):
+def data_image(src: str):
     """src が base64 の data: なら (中身, MIME)。違うか、中身が壊れているか空なら None。"""
     m = DATA_URI_RE.match(src.strip())
     if not m:
@@ -355,7 +355,7 @@ def store_pasted_images(col: Collection, docid: str, html: str) -> str:
     if "data:image/" not in html:
         return html
     for address in set(PASTED_IMAGE_RE.findall(html)):
-        image = _data_image(address)
+        image = data_image(address)
         if image is None:
             continue
         data, mime = image
@@ -385,7 +385,7 @@ def store_images(col: Collection, docid: str, images: list, fetched: dict, size_
     stored: dict[str, tuple] = {}  # 中身のハッシュ → (ファイル名, 大きさ)
     placed = {}
     for src in images:
-        image = fetched.get(src) or _data_image(src)
+        image = fetched.get(src) or data_image(src)
         if image is None:
             continue
         data, mime = image
@@ -595,12 +595,13 @@ def _doc_js() -> str:
     """カードのテンプレートに入れる JS（card.js）。印（__ で挟んだ大文字の名前）を core.py の値に置き換える。
 
     渡すのは、ブロックの要素（BLOCK_TAGS）、中身に数える要素（MEDIA_TAGS）、貼り付けで落とす要素（UNSAFE_TAGS。sanitize）、
-    quiz の種類（QUIZ）。JS はテンプレートにそのまま入るので、Anki のテンプレート記法の開き括弧 2 個を含んではいけない
+    quiz の種類（QUIZ）、そのまま描ける画像の形（WEB_IMAGE_TYPES）。JS はテンプレートにそのまま入るので、Anki のテンプレート記法の開き括弧 2 個を含んではいけない
     （card.js の先頭の注意）。含んでいれば ValueError。
     """
     js = asset("card.js")
     for name, val in (("BLOCK_TAGS", sorted(BLOCK_TAGS)), ("MEDIA_TAGS", sorted(MEDIA_TAGS)),
-                      ("UNSAFE_TAGS", UNSAFE_TAGS), ("QUIZ_KINDS", list(QUIZ))):
+                      ("UNSAFE_TAGS", UNSAFE_TAGS), ("QUIZ_KINDS", list(QUIZ)),
+                      ("WEB_IMAGE_TYPES", list(WEB_IMAGE_TYPES))):
         js = js.replace(f"__{name}__", json.dumps(val))
     if "{{" in js:
         raise ValueError("card.js must not contain a double opening brace (Anki would read it as a field)")
