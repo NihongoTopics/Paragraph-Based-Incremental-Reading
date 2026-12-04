@@ -464,6 +464,15 @@ def decode_text(data: bytes, is_html: bool, http_charset: str = None) -> str:
 
 # 平文として取り込む拡張子。Markdown も平文として取り込み、記号は書かれたまま残る（Pilcrow も同じ）
 PLAIN_TEXT_EXTS = (".txt", ".text", ".md", ".markdown")
+# 取り込めるファイルの拡張子。ほかの種類（PDF など）は取り込まない。Pilcrow の DocumentImport.fileTypes と同じ
+IMPORT_EXTS = (".html", ".htm", ".xhtml") + PLAIN_TEXT_EXTS
+# 取り込めない種類のファイルを選んだときの説明。Pilcrow の DocumentImport.Failure.unsupported と同じ文
+UNSUPPORTED_FILE = "Only web pages, text and Markdown files can be imported."
+
+
+def can_import_file(name: str) -> bool:
+    """name（ファイル名かパス）が取り込める種類のファイルか。拡張子で決める（Pilcrow の DocumentImport.canImport）。"""
+    return name.lower().endswith(IMPORT_EXTS)
 
 
 def read_article(data: bytes, name: str, plain: bool = False, http_charset: str = None) -> tuple:

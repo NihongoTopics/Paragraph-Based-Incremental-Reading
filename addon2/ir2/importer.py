@@ -453,7 +453,7 @@ class ImportDialog(QDialog):
         # 静的関数の QFileDialog は macOS では標準のファイル選択（NSOpenPanel）を使う
         path, _ = QFileDialog.getOpenFileName(
             self, "Choose an article to import", _last_dir,
-            "Web pages, text and Markdown (*.html *.htm *.xhtml *.txt *.text *.md *.markdown);;All files (*)")
+            "Web pages, text and Markdown (" + " ".join("*" + e for e in core.IMPORT_EXTS) + ")")
         if not path:
             return
         _last_dir = os.path.dirname(path)
@@ -464,7 +464,15 @@ class ImportDialog(QDialog):
         self.deck.setText(menu_text(name))
 
     def _set_file(self, path: str) -> None:
-        """path を取り込むファイルにする。Choose File ... とドロップの両方から。"""
+        """path を取り込むファイルにする。Choose File ... とドロップの両方から。
+
+        取り込めない種類のファイル（core.can_import_file。PDF など）は、警告を出して受けない。ドロップはどの種類の
+        ファイルも受け、ここで断る（Pilcrow も同じ。ドロップを断ると、なぜ受けないかが伝わらない）。
+        """
+        if not core.can_import_file(path):
+            showWarning(f"PBIR: couldn\u2019t import \u201c{os.path.basename(path)}\u201d. {core.UNSUPPORTED_FILE}",
+                        parent=self)
+            return
         try:
             with open(path, "rb") as f:
                 text, kind = core.read_article(f.read(), path)
