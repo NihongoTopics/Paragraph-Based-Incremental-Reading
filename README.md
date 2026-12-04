@@ -7,7 +7,8 @@ The article itself is kept once, in a document file in Anki's media folder. Ever
 ## Contents
 
 - `addon2/ir2/` The add-on.
-- `skills/pdf-to-ir-html/` A skill for Claude (Claude Code or claude.ai) that converts a PDF into an HTML file the add-on can import. Its instructions are in Japanese.
+
+To read a PDF with the add-on, use [pdf-to-ir-html](https://github.com/NihongoTopics/pdf-to-ir-html), a skill for Claude that turns a PDF into an HTML file the add-on can import.
 
 ## Installing
 
@@ -28,6 +29,6 @@ The add-on is developed with Anki 26.09.2 on macOS. It is made for the desktop v
 
 ## License
 
-The add-on and the skill are free software: you can redistribute them and/or modify them under the terms of the GNU Affero General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version. They are distributed in the hope that they will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See `LICENSE` for the full text.
+The add-on is free software: you can redistribute it and/or modify it under the terms of the GNU Affero General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version. It is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See `LICENSE` for the full text.
 
 `addon2/ir2/vendor/Readability.js` is Mozilla Readability 0.6.0, licensed under the Apache License 2.0 (`addon2/ir2/vendor/Readability-LICENSE.md` and `Readability-Apache-2.0.txt`).
