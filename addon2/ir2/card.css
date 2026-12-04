@@ -50,6 +50,11 @@
         background: #fde2e1; color: #7a1c16; font-size: 14px; }
 .night_mode .ir-warn { background: #5a2320; color: #f5d0cd; }
 
+/* 注（スキル pdf-to-ir-html の assemble.py が、脚注と章末の注の要素に data-pdf-footnote を付ける）。注は合印のある段落の
+   すぐ後のカードになるので、本文と見分けられるように、字を Apple の Footnote の文字スタイルと Body の比（13 対 17。
+   HIG の Typography）で小さくし、字下げする。字下げは CSS だけで、文字には何も足さない。Pilcrow の IRPage.css と同じ */
+#ir-doc [data-pdf-footnote] { font-size: calc(13em / 17); margin-inline-start: 1.5em; }
+
 /* pre（整形済みの文）は、改行と空白をそのまま残して、長い行は画面の幅で折り返す（2026-10-13）。
    ブラウザの既定（white-space: pre）では折り返さず、カードの右へはみ出していた。
    両端揃えにすると折り返した行の空白が伸びるので、左揃えにする */

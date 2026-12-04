@@ -13,7 +13,7 @@
 - カードの一覧を WORK/check/cards.txt（--work が無ければ OUT の隣の OUT.cards.txt）に書く。
   各行: 段落の ID、ページ、文字数、先頭の文字。
 - 警告: 見出しなのにカードになったもの（draft.py が見出しと見なした文か、番号などで始まる短い文）、カードになった文献の一覧、短すぎるカード、数字だけのカード、同じ文のカード、前の段落の続きらしいカード（前が文の途中で終わり、
-  小文字で始まる）、ハイフンで終わるカード、残った印（<tex>, merror, ソフトハイフン, data-pdf-cont）、
+  小文字で始まる）、ハイフンで終わるカード、残った印（<tex>, merror, ソフトハイフン, data-pdf-cont, data-pdf-chapter, data-pdf-notes）、
   言語と向きの属性の不足（右から左の文字に dir="rtl" が無い、かなに lang="ja" が無い、など）、
   どのカードにも入らない文字（見出し、キャプション、表、pre、blockquote、数式の外）。
 - --work があれば、テキストレイヤのあるデジタルのページごとに、テキストレイヤの語のうち出力に入った割合を出す。
@@ -177,17 +177,19 @@ def main() -> None:
     for i, (u, t) in enumerate(zip(units, texts)):
         where = f"{u['data-ir']} (p.{pages.get(id(u), (None,))[0]})"
         short = len(t) < (6 if is_cjk_text(t) else 20)
+        # 注（data-pdf-footnote）は短く（"Ibid., 34."）、同じ文が幾つもあり、番号で始まる。そのための警告は出さない
+        note = u.find(attrs={"data-pdf-footnote": True}) is not None
         if re.fullmatch(r"[\divxlcIVXLC.\-–\s]+", t):
             warnings.append(f"{where}: card of only numbers (page number?): {t!r}")
-        elif short and not u.find(["math", "img"]):
+        elif short and not note and not u.find(["math", "img"]):
             warnings.append(f"{where}: very short card: {t!r}")
-        if counts.get(t, 0) >= 2 and len(t) < 80:
+        if counts.get(t, 0) >= 2 and len(t) < 80 and not note:
             warnings.append(f"{where}: the same text is in {counts[t]} cards (running head?): {t!r}")
         tag = drafted.get(C.norm_text(t))
         if tag:
             warnings.append(f"{where}: a heading became a card (the draft found it as <{tag}>; headings are not "
                             f"cards in the addon, so write it as <{tag}>): {t[:60]!r}")
-        elif len(t) <= 80 and HEADING_START.match(t) and not re.search(r"[.。!?！？]\s*$", t):
+        elif len(t) <= 80 and not note and HEADING_START.match(t) and not re.search(r"[.。!?！？]\s*$", t):
             warnings.append(f"{where}: looks like a heading but is a card (if it is a heading, write it as <h2>-<h6>): "
                             f"{t[:60]!r}")
         if t.endswith(("-", "‐")):
@@ -228,8 +230,9 @@ def main() -> None:
         errors.append(f"{len(soup.find_all('tex'))} <tex> left (assemble.py converts them)")
     if soup.find("merror"):
         errors.append(f"{len(soup.find_all('merror'))} formula(s) with a TeX error (merror)")
-    if soup.find(attrs={"data-pdf-cont": True}):
-        errors.append("data-pdf-cont left in the output")
+    for attr in ("data-pdf-cont", "data-pdf-chapter", "data-pdf-notes"):   # assemble.py が外す印
+        if soup.find(attrs={attr: True}):
+            errors.append(f"{attr} left in the output (assemble.py takes it out)")
     if "­" in soup.get_text():
         warnings.append("soft hyphens (U+00AD) left in the text")
     img_bytes = 0

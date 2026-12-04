@@ -15,14 +15,20 @@
   （段落、リスト、表、図など）のすぐ後へ移す。1 つの要素に脚注が幾つもあれば、ページに書いた順に並べる。合印と同じ文字の
   <sup> がページの二つ以上の要素にあれば（m<sup>2</sup> など）、脚注がそのどれかのすぐ後（ほかの脚注を挟んでよい）に
   書いてあればそこに置き、そうでなければ移さずに警告する。合印が見つからないときも、移さずに警告する。
+  合印は、リンクでない <sup> だけを見る（同じ注をあとで指す合印はリンクにする。references/markup.md の 9）。
+- 章末や巻末の注 <aside class="pdf-footnote" data-pdf-chapter="ID"> は、全部のページをつないだあとで、id が ID の見出しの章
+  （その見出しから、同じか上の階層の次の見出しまで）で合印のある、文書の直下の要素のすぐ後へ移す（脚注があればその後）。
+  合印が章の二つ以上の要素にあるときと、見つからないときは、移さずに警告する。注が一つも残らない
+  data-pdf-notes の見出し（注の節の見出し）は、その下の見出しごと消す。
 - ページの順につなぐ。data-pdf-cont の付いた要素を、前のページの同じ種類の要素につなぐ（space / none / dehyphen）。
-  ul, ol, table, blockquote の続きは、中の項目や行を前のものに移し、最初の項目に data-pdf-cont があればそれもつなぐ。
+  ul, ol, table, blockquote, aside の続きは、中の項目や行を前のものに移し、最初の項目に data-pdf-cont があればそれもつなぐ。
 - data-pdf-page の span <span data-pdf-page="N" [data-page-label="…"]></span> を、各ページの最初の要素の中に入れる
   （続きの段落ではつなぎ目に）。段落の間には入れない（入れると Merge Previous/Next が使えなくなる）。
 - <tex> を MathML にする（tex2mml.py）。TeX の誤りがあれば一覧を出して止まる（--allow-math-errors で続ける）。
 - <img src="figs/..."> を data URI にする。src と alt 以外の属性は外す。
 - アドオンの取り込みに合わせて形を替える（どれもアドオンの取り込みの規則による。references/markup.md）:
   - 脚注 <aside class="pdf-footnote"> を外し、中の <p> を本文の段落と並べる（aside の中はカードにならないため）。
+    中の要素に data-pdf-footnote を付ける（アドオンと Pilcrow が、注を本文より小さく字下げして出す）。
   - <ul type="none"> と <ol type="none"> の type="none" を、直下の各 <li> に移す（ブラウザが番号と記号を付けない。
     ol の type="none" は効かず、li の type="none" は効く）。
 - 下書きの印（data-box, <!--hy?--> などのコメント）とソフトハイフンを外す。
@@ -45,7 +51,7 @@ import ir_rules as rules  # noqa: E402  アドオンの取り込みの規則の�
 import tex2mml  # noqa: E402
 
 CARD_TAGS = ("p", "ul", "ol", "dl")          # 文書の直下でカードになるブロック（アドオンの import.js の IR_CARD_TAGS）
-BLOCK_KIDS = ("p", "li", "blockquote", "pre")  # 中にこれがある blockquote は、続きをつなぐとき入れ物として扱う
+BLOCK_KIDS = ("p", "li", "blockquote", "pre")  # 中にこれがある blockquote と aside は、続きをつなぐとき入れ物として扱う
 HEADINGS = ("h1", "h2", "h3", "h4", "h5", "h6")
 FLOATS = ("aside", "figure", "table")      # 前のページの段落の後にあってよいもの（続きをつなぐとき飛ばす）
 CONTAINERS = ("ol", "ul", "table", "tbody", "thead", "dl")
@@ -122,17 +128,36 @@ def footnote_mark(note) -> str:
     return m.group(1) if m else ""
 
 
+def mark_refs(sups: list, mark: str, root) -> dict:
+    """合印 mark の <sup> のある、root の直下の要素 → その中で最初の合印の位置（sups の中の番号）。
+    注の中の <sup> と、リンクの <sup>（同じ注をあとで指す合印。references/markup.md の 9）は見ない。"""
+    refs = {}
+    for i, sup in enumerate(sups):
+        if (mark and sup.get_text().strip() == mark and not sup.find("a")
+                and not any(is_footnote(a) for a in sup.parents)):
+            refs.setdefault(next(a for a in [sup] + list(sup.parents) if a.parent is root), i)
+    return refs
+
+
+def put_after(placed: dict) -> None:
+    """placed（直下の要素 → [(合印の位置, 注)]）の注を、要素のすぐ後（すでに置いた注があればその後）へ、合印の順に移す。"""
+    for block, notes in placed.items():
+        after = block
+        while (is_footnote(after.find_next_sibling())
+               and not any(after.find_next_sibling() is n for _i, n in notes)):
+            after = after.find_next_sibling()
+        for _i, note in sorted(notes, key=lambda x: x[0], reverse=True):   # 後ろの注から、すぐ後へ
+            after.insert_after(note.extract())
+
+
 def place_footnotes(frag, P: Problems) -> None:
     """ページの断片 frag の脚注を、合印のある直下の要素のすぐ後へ移す（モジュールの説明の「すること」の最初の項目）。
-    1 つの要素の後の脚注は、その要素の中の合印の順に並べる。"""
+    1 つの要素の後の脚注は、その要素の中の合印の順に並べる。章末の注（data-pdf-chapter）は place_endnotes が移す。"""
     sups = frag.find_all("sup")
     placed = {}   # 直下の要素 → [(合印の <sup> の位置, 脚注)]
-    for note in [el for el in frag.contents if is_footnote(el)]:
+    for note in [el for el in frag.contents if is_footnote(el) and not el.has_attr("data-pdf-chapter")]:
         mark = footnote_mark(note)
-        refs = {}   # 直下の要素 → その中で最初の合印の <sup> の位置
-        for i, sup in enumerate(sups):
-            if mark and sup.get_text().strip() == mark and not any(is_footnote(a) for a in sup.parents):
-                refs.setdefault(next(a for a in [sup] + list(sup.parents) if a.parent is frag), i)
+        refs = mark_refs(sups, mark, frag)
         written_after = next((el for el in note.find_previous_siblings() if not is_footnote(el)), None)
         block = next(iter(refs)) if len(refs) == 1 else written_after if written_after in refs else None
         if block is None:
@@ -142,9 +167,68 @@ def place_footnotes(frag, P: Problems) -> None:
                    + f"; it stays where it is: {snippet(note)!r}")
             continue
         placed.setdefault(block, []).append((refs[block], note))
-    for block, notes in placed.items():
-        for _i, note in sorted(notes, key=lambda x: x[0], reverse=True):   # 後ろの脚注から、要素のすぐ後へ
-            block.insert_after(note.extract())
+    put_after(placed)
+
+
+def heading_level(el) -> int:
+    return int(el.name[1]) if isinstance(el, Tag) and el.name in HEADINGS else 0
+
+
+def section(heading) -> list:
+    """見出しの節: 見出しの後の兄弟の要素のうち、同じか上の階層の次の見出しの前まで。"""
+    out = []
+    for el in heading.find_next_siblings():
+        if 0 < heading_level(el) <= heading_level(heading):
+            break
+        out.append(el)
+    return out
+
+
+def place_endnotes(article, P: Problems) -> None:
+    """章末や巻末の注（data-pdf-chapter）を、その章で合印のある直下の要素のすぐ後へ移す（モジュールの説明の「すること」）。
+    そのあと、注の残らない data-pdf-notes の見出しを消す。"""
+    placed, moving = {}, []   # moving: 移す注（文書の順）
+    for note in [el for el in elements(article) if is_footnote(el) and el.has_attr("data-pdf-chapter")]:
+        chapter = note["data-pdf-chapter"]
+        mark = footnote_mark(note)
+        head = article.find(HEADINGS, id=chapter)
+        if head is None or head.parent is not article:
+            P.error(note, f"data-pdf-chapter={chapter!r}, but no heading has id {chapter!r}: {snippet(note)!r}")
+            continue
+        blocks = section(head)
+        sups = [s for b in blocks for s in ([b] if b.name == "sup" else b.find_all("sup"))]
+        refs = mark_refs(sups, mark, article)
+        if len(refs) != 1:
+            P.warn(note, f"endnote {mark!r}: " + (f"<sup>{mark}</sup> is in {len(refs)} blocks of {chapter!r}; link "
+                                                  f"the later ones to the note (references/markup.md 9)"
+                                                  if refs else f"no <sup>{mark}</sup> in the text of {chapter!r}")
+                   + f"; it stays where it is: {snippet(note)!r}")
+            continue
+        block, i = next(iter(refs.items()))
+        placed.setdefault(block, []).append((i, note))
+        moving.append(note)
+    # 注の中の data-pdf-page の span（注の節のページの始まりと、ページをまたぐ注のつなぎ目）は、注と一緒に章の中へ
+    # 移さず、注の節の、移さない次の要素に入れる。文書の中のページの順を保つため。
+    filled = {}   # id(入れる要素) → そこへ入れた span の数（文書の順に入れる）
+    for note in moving:
+        spans = [t.extract() for t in note.find_all(attrs={"data-pdf-page": True})]
+        stay = next((el for el in note.find_next_siblings() if not any(el is n for n in moving)), None)
+        if stay is not None and spans:
+            holder = first_holder(stay)
+            for t in spans:
+                holder.insert(filled.get(id(holder), 0), t)
+                filled[id(holder)] = filled.get(id(holder), 0) + 1
+    put_after(placed)
+    for head in article.find_all(HEADINGS, attrs={"data-pdf-notes": True}):
+        if head.parent is None:
+            continue
+        rest = section(head)
+        if all(heading_level(el) for el in rest):   # 見出しのほかに何も残らない
+            for el in rest:
+                el.decompose()
+            head.decompose()
+        else:
+            del head["data-pdf-notes"]
 
 
 # ---------------------------------------------------------------- 続きをつなぐ
@@ -178,7 +262,7 @@ def continue_into(target, el, mark, P: Problems) -> None:
     if mode not in ("space", "none", "dehyphen"):
         P.error(el, f'data-pdf-cont must be space, none or dehyphen, not "{mode}"')
         mode = "space"
-    if el.name in CONTAINERS or (el.name == "blockquote" and el.find(BLOCK_KIDS)):
+    if el.name in CONTAINERS or (el.name in ("blockquote", "aside") and el.find(BLOCK_KIDS)):
         # 入れ物の続き: 最初の子が続きなら（tbody は常に）前の同じ種類の子につなぎ、残りの子を移す
         kids = elements(el)
         first = kids[0] if kids else None
@@ -308,6 +392,8 @@ def reshape(article, P: Problems) -> None:
     """アドオンの取り込みに合わせて形を替える（モジュールの説明の「アドオンの取り込みに合わせて形を替える」）。"""
     for aside in article.find_all("aside"):
         if "pdf-footnote" in aside.get("class", []):
+            for el in elements(aside):
+                el["data-pdf-footnote"] = ""
             aside.unwrap()
         else:
             P.warn(aside, f"<aside> without class pdf-footnote (its text gets no card): {snippet(aside)!r}")
@@ -380,6 +466,7 @@ def main() -> None:
 
     P = Problems()
     doc, article = assemble(work, pages, P)
+    place_endnotes(article, P)
     article["lang"] = a.lang
     nmath = convert_math(work, article, P, a.allow_math_errors)
     nimg, img_bytes = embed_images(work, article, P)
