@@ -9,6 +9,10 @@ __pycache__/
 *.zip
 *.ankiaddon
 
+# Documentation kept for reference while working (Apple's HIG and the like): a link to Pilcrow's References
+# folder, not part of the add-on or the skill.
+/References
+
 # Claude Code's instructions and local settings.
 /CLAUDE.md
 /CLAUDE.local.md
