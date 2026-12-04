@@ -464,16 +464,8 @@ def decode_text(data: bytes, is_html: bool, http_charset: str = None) -> str:
 
 # 平文として取り込む拡張子。Markdown も平文として取り込み、記号は書かれたまま残る（Pilcrow も同じ）
 PLAIN_TEXT_EXTS = (".txt", ".text", ".md", ".markdown")
-# 取り込めるファイルの拡張子。Pilcrow の DocumentImport.fileTypes と同じ。macOS がウェブページ（public.html と
-# public.xhtml）、平文（public.plain-text）、Markdown（net.daringfireball.markdown）とする拡張子そのもの（UTType の
-# tags）。Pilcrow はドラッグの途中ではファイルの種類しか知らないので、種類でなく拡張子で決めるこの組をそろえる。
-# Anki はほかの OS でも動き、Qt の種類（QMimeDatabase）は macOS と別の組なので、アドオンは種類でなく拡張子で決める。
-IMPORT_EXTS = (".html", ".htm", ".shtml", ".shtm", ".xhtml", ".xhtm", ".xht") + PLAIN_TEXT_EXTS
-
-
-def can_import_file(name: str) -> bool:
-    """name（ファイル名かパス）が取り込める種類のファイルか。拡張子で決める（Pilcrow の DocumentImport.canImport）。"""
-    return name.lower().endswith(IMPORT_EXTS)
+# 取り込めるファイルの拡張子。Pilcrow の DocumentImport.fileTypes と同じ
+IMPORT_EXTS = (".html", ".htm", ".xhtml") + PLAIN_TEXT_EXTS
 
 
 def read_article(data: bytes, name: str, plain: bool = False, http_charset: str = None) -> tuple:

@@ -14,8 +14,8 @@ from urllib.request import Request, urlopen
 from aqt import mw
 from aqt.operations import QueryOp
 from aqt.qt import (
-    QBuffer, QByteArray, QDialog, QDialogButtonBox, QEvent, QFileDialog, QFormLayout, QHBoxLayout, QImage, QImageIOHandler,
-    QImageReader, QIODevice, QLabel, QLineEdit, QMenu, QObject, QPushButton, QSizePolicy, QTimer, QUrl, QWebEnginePage,
+    QBuffer, QByteArray, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout, QImage, QImageIOHandler,
+    QImageReader, QIODevice, QLabel, QLineEdit, QMenu, QPushButton, QSizePolicy, QTimer, QUrl, QWebEnginePage,
     QWebEngineScript, QWebEngineSettings, QWebEngineView, QWidget, Qt,
 )
 from aqt.theme import theme_manager
@@ -212,46 +212,6 @@ class _WebArticle(QWebEnginePage):
             self.deleteLater()
 
 
-class _FileDrop(QObject):
-    """付けたウィジェットに落とした手元のファイル 1 個を受け、on_drop(path) を呼ぶ（eventFilter として付ける）。
-
-    受けるのは取り込める種類（core.can_import_file）のファイル 1 個だけ。ほかの種類のファイルや、2 個以上のファイルは、
-    ドラッグの途中から受けない。カーソルに + が付かず、落としても何も起きない（HIG の Drag and drop: 受けられない所は
-    そう見せる）。ファイルでないもの（リンクや文字）には手を出さず、ウィジェットに任せる。
-
-    取り込みダイアログの File の行とプレビューに付ける。
-    - File の行: 中のラベルとボタンはドロップを受けないので、その上に落としたものも行に来る（Qt はカーソルの下から
-      親へたどり、ドロップを受けるウィジェットを探す。qtbase 6.11 の qwidgetwindow.cpp の findDnDTarget）。
-    - プレビュー: QWebEngineView は自分でもドロップを受ける（setAcceptDrops(true)。qtwebengine 6.11 の qwebengineview.cpp）
-      ので、ファイルのときだけ横取りする。中の WebEngineQuickWidget はドラッグの事象を処理せずに false を返し
-      （同じファイル）、QApplication::notify が親の QWebEngineView に渡す（qtbase 6.11 の qapplication.cpp）。
-    """
-
-    def __init__(self, parent, on_drop):
-        super().__init__(parent)
-        self._on_drop = on_drop
-
-    def eventFilter(self, obj, event) -> bool:
-        if event.type() not in (QEvent.Type.DragEnter, QEvent.Type.DragMove, QEvent.Type.Drop):
-            return False
-        mime = event.mimeData()
-        if mime is None or not any(url.isLocalFile() for url in mime.urls()):
-            return False
-        path = _dropped_file(mime)
-        if path is None or not core.can_import_file(path):
-            # 受けないことを Qt に伝え、プレビューの web ビューにも渡さない（渡すと web ビューがファイルを開く）
-            event.ignore()
-            return True
-        # 元のファイルを動かさない（Finder に移動と受け取られないように）
-        if event.possibleActions() & Qt.DropAction.CopyAction:
-            event.setDropAction(Qt.DropAction.CopyAction)
-        event.accept()
-        if event.type() == QEvent.Type.Drop:
-            # ドロップを終えてから読む（読めないときの警告をドラッグの途中で出さない）
-            QTimer.singleShot(0, lambda: self._on_drop(path))
-        return True
-
-
 class _Article:
     """取り込みダイアログの、取り込む文書の元（URL かファイル）1 個の状態。"""
 
@@ -284,7 +244,6 @@ class ImportDialog(QDialog):
       - ファイルを選ぶと、プレビューはファイルに替わる。取り込むのはファイルで、URL から
         読み込んだ文書は使わない（URL は Source としてだけ使う）。
       - ファイルを外すと（Remove）、URL から読み込んだ文書がプレビューに戻る。
-      - ファイルは File の行かプレビューへのドラッグ＆ドロップでも選べる（Choose File ... と同じ扱い。_FileDrop）。
     プレビューは取り込まれる文書全体（import.js の irImport の結果）。
     OK で取り込むのはプレビューに出ている文書で、出ていなければ OK は灰色。文書の画像は media のファイルにする
     （web の画像はダウンロードしてから。accept、core.store_images、import.js の irPlaceImages）。
@@ -329,10 +288,7 @@ class ImportDialog(QDialog):
         # ファイルを外すため。ファイルを選んでいるときだけ出す
         self.remove_file = _button("Remove", self.clear_file)
         self.remove_file.hide()
-        self._file_drop = _FileDrop(self, self._set_file)
         file_row = QWidget()
-        file_row.setAcceptDrops(True)
-        file_row.installEventFilter(self._file_drop)
         row = QHBoxLayout(file_row)
         row.setContentsMargins(0, 0, 0, 0)
         row.addWidget(self.file_label, 1)
@@ -370,7 +326,8 @@ class ImportDialog(QDialog):
 
         self.preview = QWebEngineView()
         self.preview.setPage(_PreviewPage(self.preview))
-        self.preview.installEventFilter(self._file_drop)
+        # ファイルのドロップを受けない。受けると、QWebEngineView は落としたファイルをプレビューに開く
+        self.preview.setAcceptDrops(False)
         # 記事の HTML を出すだけなので JS は動かさない（取り込みで script は落とすが、
         # onerror などの属性は残る）
         self.preview.settings().setAttribute(
@@ -473,8 +430,7 @@ class ImportDialog(QDialog):
         self.deck.setText(menu_text(name))
 
     def _set_file(self, path: str) -> None:
-        """path を取り込むファイルにする。Choose File ... とドロップの両方から。どちらも取り込める種類のファイル
-        （core.can_import_file）しか選べない。"""
+        """path（Choose File ... で選んだファイル）を取り込むファイルにする。"""
         try:
             with open(path, "rb") as f:
                 text, kind = core.read_article(f.read(), path)
@@ -544,7 +500,7 @@ class ImportDialog(QDialog):
         if prepared is None:
             self._show_preview(None)
             lines.append(waiting or self._url_status() or
-                         "Paste a URL, or choose or drop a file. The article is shown on the right "
+                         "Paste a URL, or choose a file. The article is shown on the right "
                          "as it will be imported.")
         else:
             n = len(prepared["paragraphs"])
@@ -647,21 +603,6 @@ class ImportDialog(QDialog):
     def _failed(self, e: Exception) -> None:
         self.setEnabled(True)
         showWarning(f"PBIR: import failed: {e!r}", parent=self)
-
-
-def _dropped_file(mime):
-    """ドラッグされているものが手元のファイル 1 個なら、そのパス。そうでなければ None。
-
-    macOS の Finder からのドラッグは public.file-url で、Qt が text/uri-list のファイルの URL にする
-    （qtbase 6.11 の src/gui/platform/darwin/qutimimeconverter.mm の QMacMimeFileUri）。
-    """
-    if mime is None or not mime.hasUrls():
-        return None
-    urls = mime.urls()
-    if len(urls) != 1 or not urls[0].isLocalFile():
-        return None
-    path = urls[0].toLocalFile()
-    return path if os.path.isfile(path) else None
 
 
 _USER_AGENT = "Mozilla/5.0 (Anki PBIR addon)"
