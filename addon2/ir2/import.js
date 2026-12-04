@@ -43,6 +43,32 @@ function irSanitize(root) {
     }
 }
 
+// Marks printed on text that only a style attribute can draw in HTML: lines over, under or through text, emphasis
+// dots, and small capitals. They are part of the text (a line over a word can mark its accent, small capitals a
+// gloss), so they come through import. Readability takes out every style attribute, so irReadArticle keeps these
+// properties across it, and nothing else of a style. Returns them as a style attribute's value, or "".
+function irTextMarks(element) {
+    const style = element.style;
+    if (!style) { return ""; }
+    const value = (name) => style.getPropertyValue(name).trim();
+    const kept = [];
+    const keep = (names) => {
+        for (const name of names) {
+            const v = value(name);
+            if (v && v !== "initial" && !/url\(|expression|\\/i.test(v)) { kept.push(`${name}: ${v}`); }
+        }
+    };
+    const line = value("text-decoration-line");
+    if (line && line !== "none") {
+        keep(["text-decoration-line", "text-decoration-style", "text-decoration-color", "text-decoration-thickness"]);
+    }
+    const dots = value("text-emphasis-style");
+    if (dots && dots !== "none") { keep(["text-emphasis-style", "text-emphasis-color", "text-emphasis-position"]); }
+    const caps = value("font-variant-caps");
+    if (caps && caps !== "normal") { keep(["font-variant-caps"]); }
+    return kept.join("; ");
+}
+
 // An article as IR2's document. `kind` is html (a web page or HTML file, whose article Readability takes
 // out) or text (plain text). Returns irPrepare's result with the article's
 // byline and date, or {error} if Readability finds no article.
@@ -68,11 +94,22 @@ function irReadArticle(html, url) {
             base.setAttribute("href", url);
             (doc.head || doc.documentElement).prepend(base);
         }
+        // The marks on text (irTextMarks) wait in an attribute that Readability keeps.
+        for (const element of doc.querySelectorAll("[style]")) {
+            const marks = irTextMarks(element);
+            if (marks) { element.setAttribute("data-ir-text-marks", marks); }
+        }
         const article = new Readability(doc).parse();
         if (!article) { return { error: "no article was found" }; }
         // Built in a document of its own, where images don't load and attributes don't run.
         const out = document.implementation.createHTMLDocument("");
         out.body.innerHTML = article.content;
+        for (const element of out.body.querySelectorAll("[data-ir-text-marks]")) {
+            element.setAttribute("style", element.getAttribute("data-ir-text-marks"));
+            element.removeAttribute("data-ir-text-marks");
+            const marks = irTextMarks(element);  // only the marks, whatever the attribute held
+            if (marks) { element.setAttribute("style", marks); } else { element.removeAttribute("style"); }
+        }
         // A link to a place in the page itself is written "#…" if its place is in the article, so it stays a
         // link within the document (the card's script follows it there), and with the page's address if not,
         // so it opens the page there. Readability makes links absolute, but leaves "#…" as it is when the
