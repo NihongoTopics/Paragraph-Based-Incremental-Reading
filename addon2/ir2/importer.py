@@ -215,6 +215,10 @@ class _WebArticle(QWebEnginePage):
 class _FileDrop(QObject):
     """付けたウィジェットに落とした手元のファイル 1 個を受け、on_drop(path) を呼ぶ（eventFilter として付ける）。
 
+    受けるのは取り込める種類（core.can_import_file）のファイル 1 個だけ。ほかの種類のファイルや、2 個以上のファイルは、
+    ドラッグの途中から受けない。カーソルに + が付かず、落としても何も起きない（HIG の Drag and drop: 受けられない所は
+    そう見せる）。ファイルでないもの（リンクや文字）には手を出さず、ウィジェットに任せる。
+
     取り込みダイアログの File の行とプレビューに付ける。
     - File の行: 中のラベルとボタンはドロップを受けないので、その上に落としたものも行に来る（Qt はカーソルの下から
       親へたどり、ドロップを受けるウィジェットを探す。qtbase 6.11 の qwidgetwindow.cpp の findDnDTarget）。
@@ -230,9 +234,14 @@ class _FileDrop(QObject):
     def eventFilter(self, obj, event) -> bool:
         if event.type() not in (QEvent.Type.DragEnter, QEvent.Type.DragMove, QEvent.Type.Drop):
             return False
-        path = _dropped_file(event.mimeData())
-        if path is None:
+        mime = event.mimeData()
+        if mime is None or not any(url.isLocalFile() for url in mime.urls()):
             return False
+        path = _dropped_file(mime)
+        if path is None or not core.can_import_file(path):
+            # 受けないことを Qt に伝え、プレビューの web ビューにも渡さない（渡すと web ビューがファイルを開く）
+            event.ignore()
+            return True
         # 元のファイルを動かさない（Finder に移動と受け取られないように）
         if event.possibleActions() & Qt.DropAction.CopyAction:
             event.setDropAction(Qt.DropAction.CopyAction)
@@ -464,15 +473,8 @@ class ImportDialog(QDialog):
         self.deck.setText(menu_text(name))
 
     def _set_file(self, path: str) -> None:
-        """path を取り込むファイルにする。Choose File ... とドロップの両方から。
-
-        取り込めない種類のファイル（core.can_import_file。PDF など）は、警告を出して受けない。ドロップはどの種類の
-        ファイルも受け、ここで断る（Pilcrow も同じ。ドロップを断ると、なぜ受けないかが伝わらない）。
-        """
-        if not core.can_import_file(path):
-            showWarning(f"PBIR: couldn\u2019t import \u201c{os.path.basename(path)}\u201d. {core.UNSUPPORTED_FILE}",
-                        parent=self)
-            return
+        """path を取り込むファイルにする。Choose File ... とドロップの両方から。どちらも取り込める種類のファイル
+        （core.can_import_file）しか選べない。"""
         try:
             with open(path, "rb") as f:
                 text, kind = core.read_article(f.read(), path)
