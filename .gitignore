@@ -1,5 +1,15 @@
 .DS_Store
+
+# Made by Python and its tools.
 __pycache__/
 *.pyc
+.ruff_cache/
+
+# Packages made from the sources (the skill's zip, the add-on's .ankiaddon): they go to a release, not the repository.
 *.zip
 *.ankiaddon
+
+# Claude Code's instructions and local settings.
+/CLAUDE.md
+/CLAUDE.local.md
+/.claude/
