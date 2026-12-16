@@ -98,9 +98,12 @@ _WORLD = QWebEngineScript.ScriptWorldId.ApplicationWorld
 @functools.cache
 def _import_script() -> QWebEngineScript:
     """取り込みの JS。Mozilla Readability 0.6.0（vendor/Readability.js、Apache-2.0。Firefox のリーダービューの処理）と、
-    記事を文書の形にする import.js（Pilcrow と同じファイル）。ページに入れておくと、文書を読み込むたびに _WORLD で動く。"""
+    同じ版の isProbablyReaderable（vendor/Readability-readerable.js。Firefox がリーダービューのボタンを出すかを決める処理。
+    _WebArticle が使う）と、記事を文書の形にする import.js（Pilcrow と同じファイル）。ページに入れておくと、文書を
+    読み込むたびに _WORLD で動く。"""
     script = QWebEngineScript()
-    script.setSourceCode(core.asset("vendor/Readability.js") + "\n" + core.asset("import.js"))
+    script.setSourceCode("\n".join(core.asset(name) for name in (
+        "vendor/Readability.js", "vendor/Readability-readerable.js", "import.js")))
     script.setWorldId(_WORLD)
     script.setInjectionPoint(QWebEngineScript.InjectionPoint.DocumentCreation)
     return script
@@ -160,6 +163,14 @@ class _WebArticle(QWebEnginePage):
     Qt WebEngine で確かめた）。画像は読み込まない。Readability は img の属性を読むだけで、取り込む画像は accept が
     ダウンロードする。画像を待たないので、ja.wikipedia.org/wiki/猫 の読み込みは 10 秒から 2 秒になる。
 
+    ただし、記事の周り（メニュー、「読み込み中」の表示、題名）を先に描き、記事をあとから描くページ（X の記事など）では、
+    Readability はその周りを記事として返す。エラーにならないので、記事が描かれる前に取り込みが済んでしまう。そこで、
+    サーバーが送った HTML に記事が無いページでは（wait_for_reader(True)。ImportDialog._prepare が確かめる）、Readability が
+    記事を見つけ、しかも isProbablyReaderable（Firefox がリーダービューのボタンを出す条件）が真になるまで待つ。10 秒まで
+    にそうならなければ、エラーの無かった最後の結果を使う。サーバーが送った HTML に記事があるページは、今までどおり最初に
+    見つけた記事を使う。短いページや、段落の短い日本語のページは、記事があっても isProbablyReaderable が偽になるので、
+    いつも待つと 10 秒遅れる。待つかが分かる前に試した結果は取っておき、分かってから決める。
+
     stop() で止める（callback はもう呼ばない）。記事を渡したときも止まる。
     """
 
@@ -173,6 +184,9 @@ class _WebArticle(QWebEnginePage):
         self.setAudioMuted(True)
         self._callback = callback
         self._stopped = False
+        self._wait = None   # 読めるページを待つか（wait_for_reader）。None はまだ分からない
+        self._held = None   # 待つかが分かる前に試した結果（(結果,)）
+        self._good = None   # 待っている間の、エラーの無かった最後の記事
         self._left = self.TIMEOUT_MS // self.INTERVAL_MS
         self._retry = QTimer(self)
         self._retry.setSingleShot(True)
@@ -188,18 +202,37 @@ class _WebArticle(QWebEnginePage):
         else:
             self._finish({"error": "the page did not load"})
 
+    def wait_for_reader(self, wait: bool) -> None:
+        """isProbablyReaderable が真になるまで待つか（クラスの説明）。_prepare が、サーバーが送った HTML を確かめてから呼ぶ。"""
+        self._wait = wait
+        if self._held is not None:
+            (result,), self._held = self._held, None
+            self._tried(result)
+
     def _try(self) -> None:
         # 相対のリンクは、ページが今いるアドレス（転送やスクリプトが替えたあと）から読む
-        _run(self, "irImport(document.documentElement.outerHTML, 'html', location.href)", self._tried)
+        _run(self, "{article: irImport(document.documentElement.outerHTML, 'html', location.href), "
+                   "readerable: isProbablyReaderable(document)}", self._tried)
 
     def _tried(self, result) -> None:
         if self._stopped:
             return
-        if result and result.get("error") and self._left:
-            self._left -= 1
-            self._retry.start()
+        if self._wait is None:
+            self._held = (result,)
+            return
+        article = result and result.get("article")
+        if not article:
+            self._finish(None)  # スクリプトが動かなかった
+        elif not article.get("error") and (not self._wait or result.get("readerable")):
+            self._finish(article)
         else:
-            self._finish(result)
+            if not article.get("error"):
+                self._good = article
+            if self._left:
+                self._left -= 1
+                self._retry.start()
+            else:
+                self._finish(self._good or article)
 
     def _finish(self, result) -> None:
         callback = self._callback
@@ -392,8 +425,9 @@ class ImportDialog(QDialog):
     def _prepare(self, src: _Article, text: str, kind: str, url: str) -> None:
         """src（URL かファイル）の取り込む文書を import.js の irImport で作り、src.prepared か src.error に入れる。
         kind は core.read_article の種類で、html なら Readability で本文を取り出す。URL の HTML は、ページのスクリプトを
-        動かしてから読む（_WebArticle）。作り終わる前に src の元が替わっていたら（seq が違う）、結果を捨てる。
-        ファイルなら重複の警告も出す。"""
+        動かしてから読む（_WebArticle）。text（fetch_url が読んだ、サーバーが送った HTML）に Readability が記事を
+        見つけなければ、_WebArticle はページが記事を描くのを待つ。作り終わる前に src の元が替わっていたら（seq が違う）、
+        結果を捨てる。ファイルなら重複の警告も出す。"""
         seq = src.seq
 
         def done(result) -> None:
@@ -408,7 +442,13 @@ class ImportDialog(QDialog):
             self._refresh()
 
         if kind == "html" and url:
-            src.page = _WebArticle(self, url, done)
+            page = src.page = _WebArticle(self, url, done)
+
+            def checked(result) -> None:
+                if not self._closed and seq == src.seq:
+                    page.wait_for_reader(bool(result and result.get("error")))
+
+            self._page.call("irReadArticle", [text, url], checked)
         else:
             self._page.call("irImport", [text, kind, url], done)
 
